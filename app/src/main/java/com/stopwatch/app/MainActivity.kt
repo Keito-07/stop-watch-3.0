@@ -7,8 +7,10 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.View
+import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
@@ -30,6 +32,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
+
     private lateinit var preview: PreviewView
     private lateinit var status: TextView
     private lateinit var timerText: TextView
@@ -38,16 +41,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var yellowLight: TextView
     private lateinit var redLight: TextView
     private lateinit var penaltyLog: TextView
+
+    private var cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+
     private val cameraExecutor = Executors.newSingleThreadExecutor()
+
     private val detector by lazy {
-        PoseDetection.getClient(PoseDetectorOptions.Builder()
-            .setDetectorMode(PoseDetectorOptions.STREAM_MODE).build())
+        PoseDetection.getClient(
+            PoseDetectorOptions.Builder()
+                .setDetectorMode(PoseDetectorOptions.STREAM_MODE)
+                .build()
+        )
     }
-    // Alarm stream + maximum ToneGenerator volume. Actual loudness also depends on phone volume.
-    private val tone by lazy { ToneGenerator(AudioManager.STREAM_ALARM, 100) }
+
+    private val tone by lazy {
+        ToneGenerator(AudioManager.STREAM_ALARM, 100)
+    }
+
     private val processing = AtomicBoolean(false)
 
-    // Image-space zone. Calibrate these values for the actual camera position.
     private val zoneLeft = 0.18f
     private val zoneRight = 0.82f
     private val zoneTop = 0.48f
@@ -65,6 +77,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
         preview = findViewById(R.id.preview)
         status = findViewById(R.id.status)
         timerText = findViewById(R.id.timer)
@@ -73,58 +86,157 @@ class MainActivity : AppCompatActivity() {
         yellowLight = findViewById(R.id.yellowLight)
         redLight = findViewById(R.id.redLight)
         penaltyLog = findViewById(R.id.penaltyLog)
-        findViewById<Button>(R.id.reset).setOnClickListener { resetTimer("СБРОС ВРУЧНУЮ") }
+
+        findViewById<Button>(R.id.reset).setOnClickListener {
+            resetTimer("СБРОС ВРУЧНУЮ")
+        }
+
+        // Кнопка переключения камеры поверх существующего интерфейса
+        val cameraButton = Button(this).apply {
+            text = "СМЕНИТЬ КАМЕРУ"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(35, 90, 160))
+            setOnClickListener {
+                cameraSelector =
+                    if (cameraSelector == CameraSelector.DEFAULT_BACK_CAMERA) {
+                        CameraSelector.DEFAULT_FRONT_CAMERA
+                    } else {
+                        CameraSelector.DEFAULT_BACK_CAMERA
+                    }
+
+                resetTimer("КАМЕРА ПЕРЕКЛЮЧАЕТСЯ")
+                startCamera()
+            }
+        }
+
+        val content = findViewById<FrameLayout>(android.R.id.content)
+        val buttonParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            V
+
+
+iewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        )
+
+        buttonParams.setMargins(0, 20, 16, 0)
+        content.addView(cameraButton, buttonParams)
+
         loadPenaltyLog()
         updateLights(0L)
-        if (hasCameraPermission()) startCamera()
-        else ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 40)
+
+        if (hasCameraPermission()) {
+            startCamera()
+        } else {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.CAMERA),
+                40
+            )
+        }
     }
 
     private fun hasCameraPermission() =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        results: IntArray
+    ) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
-        if (requestCode == 40 && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) startCamera()
-        else status.text = "НУЖНО РАЗРЕШЕНИЕ НА КАМЕРУ"
+
+        if (requestCode == 40 &&
+            results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        ) {
+            startCamera()
+        } else {
+            status.text = "НУЖНО РАЗРЕШЕНИЕ НА КАМЕРУ"
+        }
     }
 
     private fun startCamera() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
+
         providerFuture.addListener({
             val provider = providerFuture.get()
-            val previewUseCase = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+
+            val previewUseCase = Preview.Builder()
+                .build()
+                .also {
+                    it.setSurfaceProvider(preview.surfaceProvider)
+                }
+
             val analysis = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                .setBackpressureStrategy(
+                    ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+                )
+                .build()
+
             analysis.setAnalyzer(cameraExecutor) { proxy ->
                 val media = proxy.image
-                if (media == null || !processing.compareAndSet(false, true)) {
+
+                if (media == null ||
+                    !processing.compareAndSet(false, true)
+                ) {
                     proxy.close()
                     return@setAnalyzer
                 }
-                val image = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
+
+                val image = InputImage.fromMediaImage(
+                    media,
+                    proxy.imageInfo.rotationDegrees
+                )
+
                 detector.process(image)
-                    .addOnSuccessListener { pose -> evaluatePose(pose, image.width, image.height) }
+                    .addOnSuccessListener { pose ->
+                        evaluatePose(pose, image.width, image.height)
+                    }
                     .addOnFailureListener {
-                        runOnUiThread { status.text = "ОШИБКА РАСПОЗНАВАНИЯ" }
+                        runOnUiThread {
+                            status.text = "ОШИБКА РАСПОЗНАВАНИЯ"
+                        }
                     }
                     .addOnCompleteListener {
                         processing.set(false)
                         proxy.close()
                     }
             }
+
             try {
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, previewUseCase, analysis)
-                status.text = "ИЩУ НОГИ В ЗОНЕ"
+
+                provider.bindToLifecycle(
+                    this,
+                    cameraSelector,
+                    previewUseCase,
+                    analysis
+                )
+
+                status.text =
+                    if (cameraSelector == CameraSelector.DEFAULT_FRONT_CAMERA) {
+                        "ФРОНТАЛЬНАЯ КАМЕРА — ИЩУ НОГИ"
+                    } else {
+                        "ОСНОВНАЯ КАМЕРА — ИЩУ НОГИ"
+                    }
+
             } catch (e: Exception) {
                 status.text = "НЕ УДАЛОСЬ ЗАПУСТИТЬ КАМЕРУ"
             }
+
         }, ContextCompat.getMainExecutor(this))
     }
 
     @Synchronized
-    private fun evaluatePose(pose: Pose, imageWidth: Int, imageHeight: Int) {
+    private fun evaluatePose(
+        pose: Pose,
+        imageWidth: Int,
+        imageHeight: Int
+    ) {
         val left = pose.getPoseLandmark(PoseLandmark.LEFT_FOOT_INDEX)
         val right = pose.getPoseLandmark(PoseLandmark.RIGHT_FOOT_INDEX)
         val leftHeel = pose.getPoseLandmark(PoseLandmark.LEFT_HEEL)
@@ -132,26 +244,40 @@ class MainActivity : AppCompatActivity() {
         val leftAnkle = pose.getPoseLandmark(PoseLandmark.LEFT_ANKLE)
         val rightAnkle = pose.getPoseLandmark(PoseLandmark.RIGHT_ANKLE)
 
-        fun valid(lm: PoseLandmark?) = lm != null && lm.inFrameLikelihood >= 0.55f
+        fun valid(lm: PoseLandmark?) =
+            lm != nu
+
+
+ll && lm.inFrameLikelihood >= 0.55f
+
         fun insideZone(lm: PoseLandmark?): Boolean {
             if (!valid(lm)) return false
             val x = lm!!.position.x / imageWidth
             val y = lm.position.y / imageHeight
-            return x in zoneLeft..zoneRight && y in zoneTop..zoneBottom
+            return x in zoneLeft..zoneRight &&
+                    y in zoneTop..zoneBottom
         }
+
         fun nearFloor(lm: PoseLandmark?): Boolean {
             if (!insideZone(lm)) return false
             val y = lm!!.position.y / imageHeight
             return y >= zoneBottom - floorBand
         }
 
-        val anyFootVisible = valid(left) || valid(right) || valid(leftHeel) || valid(rightHeel) || valid(leftAnkle) || valid(rightAnkle)
-        val leftContact = nearFloor(left) || nearFloor(leftHeel) || nearFloor(leftAnkle)
-        val rightContact = nearFloor(right) || nearFloor(rightHeel) || nearFloor(rightAnkle)
+        val anyFootVisible =
+            valid(left) || valid(right) ||
+            valid(leftHeel) || valid(rightHeel) ||
+            valid(leftAnkle) || valid(rightAnkle)
+
+        val leftContact =
+            nearFloor(left) || nearFloor(leftHeel) || nearFloor(leftAnkle)
+
+        val rightContact =
+            nearFloor(right) || nearFloor(rightHeel) || nearFloor(rightAnkle)
+
         val contactNow = leftContact || rightContact
         val now = SystemClock.elapsedRealtime()
 
-        // IMPORTANT: if neither foot is detected, clear the whole attempt, not pause it.
         if (!anyFootVisible) {
             accumulatedMs = 0L
             contactStartedAt = 0L
@@ -159,6 +285,7 @@ class MainActivity : AppCompatActivity() {
             reached1 = false
             reached3 = false
             reached5 = false
+
             runOnUiThread {
                 timerText.text = "00:00.0"
                 phase.text = "ОЖИДАНИЕ"
@@ -180,45 +307,68 @@ class MainActivity : AppCompatActivity() {
             contactStartedAt = 0L
         }
 
-        val total = accumulatedMs + if (inContact) now - contactStartedAt else 0L
+        val total =
+            accumulatedMs + if (inContact) now - contactStartedAt else 0L
+
         runOnUiThread {
             if (now - lastUiUpdate > 80) {
                 timerText.text = formatTime(total)
                 updateLights(total)
                 lastUiUpdate = now
             }
+
             when {
                 total >= 5000 && !reached5 -> {
-                    reached5 = true; reached3 = true; reached1 = true
+                    reached5 = true
+                    reached3 = true
+                    reached1 = true
+
                     phase.text = "ШТРАФ"
                     phase.setTextColor(Color.RED)
                     status.text = "5 СЕКУНД — ШТРАФ ЗАПИСАН"
+
                     playLoudAlert()
                     addPenalty("5 секунд контакта")
                 }
+
                 total >= 3000 && !reached3 -> {
-                    reached3 = true; reached1 = true
+                    reached3 = true
+                    reached1 = true
+
                     phase.text = "ПРЕДУПРЕЖДЕНИЕ"
                     phase.setTextColor(Color.YELLOW)
                     status.text = "3 СЕКУНДЫ — ПРЕДУПРЕЖДЕНИЕ"
-                    tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 900)
+
+                    tone.startTone(
+                        ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD,
+                        900
+                    )
                 }
+
                 total >= 1000 && !reached1 -> {
                     reached1 = true
+
                     phase.text = "ВНИМАНИЕ"
                     phase.setTextColor(Color.GREEN)
                     status.text = "1 СЕКУНДА — ВНИМАНИЕ"
-                    tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 650)
+
+                    tone.startTone(
+                        ToneGenerator.TONE_PROP_BEEP2,
+                        650
+                    )
                 }
+
                 inContact -> {
                     phase.text = "КОНТАКТ"
                     phase.setTextColor(Color.GREEN)
                     status.text = "НОГА В КОНТРОЛЬНОЙ ЗОНЕ"
                 }
+
                 else -> {
                     phase.text = "ПАУЗА"
                     phase.setTextColor(Color.LTGRAY)
-                    status.text = "НОГИ В КАДРЕ, НО КОНТАКТА НЕТ — ТАЙМЕР НА ПАУЗЕ"
+                    status.text =
+                        "НОГИ В КАДРЕ, НО КОНТАКТА НЕТ — ТАЙМЕР НА ПАУЗЕ"
                 }
             }
         }
@@ -226,30 +376,61 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateLights(ms: Long) {
         val greenOn = ms >= 1000L
-        val yellowOn = ms >= 3000L
+        va
+
+
+l yellowOn = ms >= 3000L
         val redOn = ms >= 5000L
-        greenLight.setTextColor(if (greenOn) Color.rgb(0, 255, 70) else Color.rgb(55, 75, 60))
-        yellowLight.setTextColor(if (yellowOn) Color.YELLOW else Color.rgb(80, 75, 45))
-        redLight.setTextColor(if (redOn) Color.RED else Color.rgb(85, 45, 45))
+
+        greenLight.setTextColor(
+            if (greenOn) Color.rgb(0, 255, 70)
+            else Color.rgb(55, 75, 60)
+        )
+
+        yellowLight.setTextColor(
+            if (yellowOn) Color.YELLOW
+            else Color.rgb(80, 75, 45)
+        )
+
+        redLight.setTextColor(
+            if (redOn) Color.RED
+            else Color.rgb(85, 45, 45)
+        )
     }
 
     private fun playLoudAlert() {
-        tone.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 1800)
+        tone.startTone(
+            ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK,
+            1800
+        )
     }
 
     private fun addPenalty(reason: String) {
-        val stamp = SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date())
+        val stamp = SimpleDateFormat(
+            "dd.MM.yyyy HH:mm:ss",
+            Locale.getDefault()
+        ).format(Date())
+
         val entry = "$stamp — ШТРАФ: $reason"
-        val prefs = getSharedPreferences("stop_watch", MODE_PRIVATE)
+
+        val prefs = getSharedPreferences(
+            "stop_watch",
+            MODE_PRIVATE
+        )
+
         val old = prefs.getString("penalties", "") ?: ""
         val updated = if (old.isBlank()) entry else "$entry\n$old"
+
         prefs.edit().putString("penalties", updated).apply()
         penaltyLog.text = updated
     }
 
     private fun loadPenaltyLog() {
-        penaltyLog.text = getSharedPreferences("stop_watch", MODE_PRIVATE)
-            .getString("penalties", "Журнал пока пуст") ?: "Журнал пока пуст"
+        penaltyLog.text = getSharedPreferences(
+            "stop_watch",
+            MODE_PRIVATE
+        ).getString("penalties", "Журнал пока пуст")
+            ?: "Журнал пока пуст"
     }
 
     @Synchronized
@@ -257,11 +438,16 @@ class MainActivity : AppCompatActivity() {
         accumulatedMs = 0L
         contactStartedAt = 0L
         inContact = false
-        reached1 = false; reached3 = false; reached5 = false
+
+        reached1 = false
+        reached3 = false
+        reached5 = false
+
         timerText.text = "00:00.0"
         phase.text = "ОЖИДАНИЕ"
         phase.setTextColor(Color.WHITE)
         status.text = message
+
         updateLights(0L)
     }
 
@@ -270,7 +456,12 @@ class MainActivity : AppCompatActivity() {
         val minutes = tenths / 600
         val seconds = (tenths / 10) % 60
         val tenth = tenths % 10
-        return "%02d:%02d.%d".format(minutes, seconds, tenth)
+
+        return "%02d:%02d.%d".format(
+            minutes,
+            seconds,
+            tenth
+        )
     }
 
     override fun onDestroy() {
